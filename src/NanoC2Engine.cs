@@ -50,6 +50,12 @@ namespace NanoAV
             if (!Config.EnableFirewallAutoBlock) return;
             if (TestPrivateOrLocalAddress(remoteAddress)) return;
             if (BlockedC2Ips.Contains(remoteAddress)) return;
+            if (Config.Audit)
+            {
+                Logger.Log("AUDIT: would block C2 IP " + remoteAddress + " [" + reason + "]");
+                BlockedC2Ips.Add(remoteAddress); // log once per address
+                return;
+            }
             if (!IsAdmin)
             {
                 Logger.Log("C2 block skipped (needs admin): " + remoteAddress);
@@ -74,6 +80,11 @@ namespace NanoAV
         public static void BlockDomain(string domain, string reason)
         {
             if (!Config.EnableFirewallAutoBlock) return;
+            if (Config.Audit)
+            {
+                Logger.Log("AUDIT: would block domain " + domain + " [" + reason + "]");
+                return;
+            }
             if (!IsAdmin)
             {
                 Logger.Log("Domain block skipped (needs admin): " + domain);
@@ -119,6 +130,12 @@ namespace NanoAV
             if (Config.ProtectedProcesses.Contains(processName))
             {
                 Logger.Log("C2 kill skipped - protected process " + processName +
+                    " (PID: " + processId + ") [" + reason + "]");
+                return;
+            }
+            if (Config.Audit)
+            {
+                Logger.Log("AUDIT: would kill C2/reverse-shell process " + processName +
                     " (PID: " + processId + ") [" + reason + "]");
                 return;
             }

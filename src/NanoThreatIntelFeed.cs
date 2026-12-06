@@ -2,6 +2,8 @@ using System;
 using System.Collections.Generic;
 using System.Diagnostics;
 using System.IO;
+using System.Net;
+using System.Net.Http;
 
 namespace NanoAV
 {
@@ -11,20 +13,83 @@ namespace NanoAV
     /// </summary>
     internal class NanoThreatIntelFeed
     {
-        private readonly HashSet<string> _blockedIps;
+        // Replaced as a whole on refresh, so readers never see a half-built set.
+        private volatile HashSet<string> _blockedIps;
         private readonly HashSet<string> _rulesCreated;
         
         private const int MaxTotalRules = 5000;
         private const string RuleNamePrefix = "NanoAV_Block_";
+
+        // abuse.ch Feodo Tracker botnet C2 IP blocklist. Public, no account or key needed.
+        private const string FeodoName = "Feodo Tracker";
+        private const string FeodoUrl = "https://feodotracker.abuse.ch/downloads/ipblocklist.txt";
+        private const string FeodoCache = @"C:\ProgramData\NanoAV\feodo-ipblocklist.txt";
+        private const int RefreshHours = 6;
+        private const int RetryMinutes = 30;
+
+        private DateTime _lastRefresh = DateTime.MinValue;
+        private DateTime _lastAttempt = DateTime.MinValue;
         
         public NanoThreatIntelFeed()
         {
             _blockedIps = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
             _rulesCreated = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+
+            // Start from the cached copy so blocking works before the first download.
+            if (File.Exists(FeodoCache))
+            {
+                LoadFeed(FeodoCache, FeodoName);
+                _lastRefresh = File.GetLastWriteTime(FeodoCache);
+            }
+        }
+
+        /// <summary>Downloads the Feodo list at most every 6 hours; a failure is retried after 30 minutes.</summary>
+        public void CheckAndRefresh()
+        {
+            DateTime now = DateTime.Now;
+            if (_lastRefresh.AddHours(RefreshHours) > now) return;
+            if (_lastAttempt.AddMinutes(RetryMinutes) > now) return;
+            _lastAttempt = now;
+
+            try
+            {
+                ServicePointManager.SecurityProtocol |= SecurityProtocolType.Tls12;
+                string text;
+                using (HttpClient client = new HttpClient())
+                {
+                    client.Timeout = TimeSpan.FromMinutes(1);
+                    using (HttpResponseMessage resp = client.GetAsync(FeodoUrl).Result)
+                    {
+                        if (!resp.IsSuccessStatusCode)
+                        {
+                            Logger.Log(FeodoName + " download failed: HTTP " + (int)resp.StatusCode + " " + resp.ReasonPhrase);
+                            return;
+                        }
+                        text = resp.Content.ReadAsStringAsync().Result;
+                    }
+                }
+
+                // A real list always carries the abuse.ch header; anything else (captive portal, error page) is ignored.
+                if (text.IndexOf("Feodo Tracker", StringComparison.OrdinalIgnoreCase) < 0)
+                {
+                    Logger.Log(FeodoName + " download failed: response is not the blocklist");
+                    return;
+                }
+
+                Directory.CreateDirectory(Path.GetDirectoryName(FeodoCache));
+                File.WriteAllText(FeodoCache, text);
+                LoadFeed(FeodoCache, FeodoName);
+                _lastRefresh = DateTime.Now;
+            }
+            catch (Exception ex)
+            {
+                Exception e = ex.GetBaseException();
+                Logger.Log(FeodoName + " download failed: " + e.GetType().Name + ": " + e.Message);
+            }
         }
         
         /// <summary>
-        /// Load IOCs from a feed file
+        /// Load IOCs from a feed file (replaces the current set)
         /// </summary>
         public void LoadFeed(string filePath, string feedName)
         {
@@ -39,12 +104,10 @@ namespace NanoAV
                 string[] lines = File.ReadAllLines(filePath);
                 List<string> ips = ParseFeed(lines, feedName);
                 
-                foreach (string ip in ips)
-                {
-                    _blockedIps.Add(ip);
-                }
+                var set = new HashSet<string>(ips, StringComparer.OrdinalIgnoreCase);
+                _blockedIps = set;
                 
-                Logger.Log("Loaded " + ips.Count + " IOCs from " + feedName + " feed");
+                Logger.Log("Loaded " + set.Count + " IPs from " + feedName + " feed");
             }
             catch (Exception ex)
             {
@@ -109,6 +172,7 @@ namespace NanoAV
         /// </summary>
         public void CheckActiveConnections()
         {
+            CheckAndRefresh();
             if (_blockedIps.Count == 0) return;
             
             try
@@ -144,6 +208,12 @@ namespace NanoAV
         private void BlockRemoteIp(string remoteAddress, string reason)
         {
             if (!Config.EnableFirewallAutoBlock) return;
+
+            if (Config.Audit)
+            {
+                Logger.Log("AUDIT: would block " + remoteAddress + " (" + reason + ")");
+                return;
+            }
             
             try
             {

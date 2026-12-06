@@ -92,5 +92,57 @@ namespace NanoAV
             // Port is stored in network byte order in the low 16 bits.
             return ((int)(port & 0xFF) << 8) | (int)((port >> 8) & 0xFF);
         }
+
+        // ---- service control manager (installer talks to the SCM directly, no sc.exe)
+        public const uint SC_MANAGER_ALL_ACCESS = 0xF003F;
+        public const uint SERVICE_ALL_ACCESS = 0xF01FF;
+        public const uint SERVICE_WIN32_OWN_PROCESS = 0x10;
+        public const uint SERVICE_AUTO_START = 0x2;
+        public const uint SERVICE_ERROR_NORMAL = 0x1;
+        public const uint SERVICE_NO_CHANGE = 0xFFFFFFFF;
+        public const uint SERVICE_CONTROL_STOP = 1;
+        public const uint SERVICE_STOPPED = 1;
+        public const uint SERVICE_CONFIG_DESCRIPTION = 1;
+        public const uint SERVICE_CONFIG_FAILURE_ACTIONS = 2;
+
+        [StructLayout(LayoutKind.Sequential)]
+        public struct SERVICE_STATUS
+        {
+            public uint dwServiceType, dwCurrentState, dwControlsAccepted, dwWin32ExitCode, dwServiceSpecificExitCode, dwCheckPoint, dwWaitHint;
+        }
+
+        [StructLayout(LayoutKind.Sequential)]
+        public struct SC_ACTION { public uint Type; public uint Delay; }
+
+        [StructLayout(LayoutKind.Sequential)]
+        public struct SERVICE_FAILURE_ACTIONS
+        {
+            public uint dwResetPeriod;
+            public IntPtr lpRebootMsg;
+            public IntPtr lpCommand;
+            public uint cActions;
+            public IntPtr lpsaActions;
+        }
+
+        [DllImport("advapi32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
+        public static extern IntPtr OpenSCManagerW(string machine, string db, uint access);
+        [DllImport("advapi32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
+        public static extern IntPtr CreateServiceW(IntPtr scm, string name, string display, uint access, uint type, uint start, uint err, string binPath, string group, IntPtr tag, string deps, string user, string pass);
+        [DllImport("advapi32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
+        public static extern IntPtr OpenServiceW(IntPtr scm, string name, uint access);
+        [DllImport("advapi32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
+        public static extern bool ChangeServiceConfigW(IntPtr svc, uint type, uint start, uint err, string binPath, string group, IntPtr tag, string deps, string user, string pass, string display);
+        [DllImport("advapi32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
+        public static extern bool ChangeServiceConfig2W(IntPtr svc, uint level, IntPtr info);
+        [DllImport("advapi32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
+        public static extern bool StartServiceW(IntPtr svc, uint argc, IntPtr argv);
+        [DllImport("advapi32.dll", SetLastError = true)]
+        public static extern bool ControlService(IntPtr svc, uint control, out SERVICE_STATUS status);
+        [DllImport("advapi32.dll", SetLastError = true)]
+        public static extern bool QueryServiceStatus(IntPtr svc, out SERVICE_STATUS status);
+        [DllImport("advapi32.dll", SetLastError = true)]
+        public static extern bool DeleteService(IntPtr svc);
+        [DllImport("advapi32.dll", SetLastError = true)]
+        public static extern bool CloseServiceHandle(IntPtr h);
     }
 }

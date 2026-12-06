@@ -11,6 +11,19 @@ namespace NanoAV
     // hashtables from the original PowerShell script, extended with Grok.ps1 features.
     internal static class Config
     {
+        public const string ServiceName         = "NanoAV";
+
+        // Audit mode (install --audit): detect and log, never kill, quarantine, delete or block.
+        public static bool Audit;
+
+        // The service runs from here (Program Files is writable by administrators only,
+        // so the SYSTEM service cannot be hijacked by replacing its exe).
+        public static string InstallDirectory
+        {
+            get { return Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles), "NanoAV"); }
+        }
+        public static string InstalledExe { get { return Path.Combine(InstallDirectory, "NanoAV.exe"); } }
+
         public const string BaseDirectory       = @"C:\ProgramData\NanoAV";
         public const string QuarantineDirectory = @"C:\ProgramData\NanoAV\Quarantine";
         public const string BackupDirectory     = @"C:\ProgramData\NanoAV\Backup";
@@ -33,29 +46,23 @@ namespace NanoAV
         public const int    MaxResponseQueueSize  = 1000; // Max threats in response queue
 
         // --- v0.0.3 New Settings ---
-        public const bool   EnableThreatFox       = true;  // ThreatFox IOC integration
         public const bool   EnableDnsMonitoring   = true;  // DNS query monitoring
         public const bool   EnableCorrelation     = true;  // Behavioral correlation
         public const bool   EnableScoring         = true;  // Multi-signal scoring
         public const bool   EnableThreatIntelFeed = true;  // ThreatIntel feed blocking
 
-        public const int    ThreatFoxRefreshHours = 6;      // ThreatFox refresh interval
         public const int    DnsPollIntervalSec    = 15;     // DNS polling interval
         public const int    RapidQueryThreshold   = 50;     // DNS rapid query threshold
         public const double EntropyThreshold      = 4.0;    // DNS entropy threshold
 
         public const bool   EnableMemoryScanning  = true;
         public const bool   EnableRealtimeMonitor = true;
-        public const bool   EnableAutoStart       = true;
-        public const string AutoStartTaskName     = "NanoAV";
         public const bool   EnableThreatIntel     = true;
         public const bool   EnableAlerts          = true;
         public const bool   AutoQuarantine        = true;
 
-        public const string MalwareBazaarApiKey   = "";
         public const string CirclHashLookupUrl    = "https://hashlookup.circl.lu/lookup/sha256";
         public const string CymruApiUrl           = "https://api.malwarehash.cymru.com/v1/hash";
-        public const string MalwareBazaarApiUrl   = "https://mb-api.abuse.ch/api/v1/";
 
         public const int    CymruDetectionThreshold = 60;
         public const int    SuspiciousFileSizeKB    = 3072;

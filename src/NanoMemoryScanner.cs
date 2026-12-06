@@ -104,7 +104,10 @@ namespace NanoAV
                                 Math.Round(process.WorkingSet64 / 1024.0 / 1024.0, 2) + "MB";
                             try { File.AppendAllText(Config.MemoryHitsLog, logEntry + Environment.NewLine, new UTF8Encoding(false)); }
                             catch { }
-                            try { process.Kill(); } catch { }
+                            if (Config.Audit)
+                                Logger.Log("AUDIT: would kill " + process.ProcessName + " (PID: " + process.Id + ") [" + reasonString + "]");
+                            else
+                                try { process.Kill(); } catch { }
                         }
                     }
                     catch { }

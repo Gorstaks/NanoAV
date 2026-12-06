@@ -3,22 +3,15 @@ using System.Collections.Generic;
 using System.Diagnostics;
 using System.IO;
 using System.Management;
-using System.Runtime.InteropServices;
 using System.Security.Principal;
 using System.Threading;
 
 namespace NanoAV
 {
     /// <summary>
-    /// COM-visible NanoAV server class.
-    /// This class can be activated via COM or rundll32.
-    /// v0.0.2: Enhanced with Grok.ps1 features - Response Queue, Whitelist, Memory Cleanup
+    /// The monitoring engine. Started by NanoService (SYSTEM service). No COM, no DLL.
     /// </summary>
-    [ComVisible(true)]
-    [Guid("A0B8E5D2-4F3C-4A1B-9C8F-7E6D5A4B3C2D")]
-    [ClassInterface(ClassInterfaceType.AutoDual)]
-    [ProgId("NanoAV.Server")]
-    public class NanoAVComServer
+    internal static class Engine
     {
         private static readonly List<FileSystemWatcher> Watchers = new List<FileSystemWatcher>();
         private static ManagementEventWatcher _procWatcher;
@@ -29,15 +22,6 @@ namespace NanoAV
         private static Timer _browserMonitorTimer;
         private static Timer _threatIntelFeedTimer;
         private static bool _isRunning = false;
-
-        /// <summary>
-        /// COM entry point - called by rundll32 or COM activation
-        /// </summary>
-        public static int DllMain(IntPtr hInstance, IntPtr lpCmdLine, int nShowCmd)
-        {
-            StartMonitoring();
-            return 1;
-        }
 
         /// <summary>
         /// Start the NanoAV monitoring
@@ -83,8 +67,10 @@ namespace NanoAV
             try { if (File.Exists(Config.OwnPidFile)) File.Delete(Config.OwnPidFile); } catch { }
             PidRegistry.RegisterSelf();
 
-            Logger.Log("=== NanoAV COM Server Started (v0.0.3) ===");
+            Logger.Log("=== NanoAV Engine Started (v0.0.4) ===");
             Logger.Log("Admin: " + isAdmin);
+            if (Config.Audit)
+                Logger.Log("AUDIT MODE: detections are logged only. Nothing is killed, quarantined, deleted or blocked.");
 
             // Load whitelist
             WhitelistManager.Load();
@@ -100,10 +86,11 @@ namespace NanoAV
             // Start background timers for Grok.ps1 and v0.0.3 features
             StartTimers();
 
+            List<string> folders = HighRiskFolders();
+
             Logger.Log("Performing initial scan");
-            foreach (string folder in HighRiskFolders())
+            foreach (string folder in folders)
             {
-                if (!Directory.Exists(folder)) continue;
                 try
                 {
                     foreach (string file in Directory.GetFiles(folder, "*", SearchOption.AllDirectories))
@@ -114,9 +101,8 @@ namespace NanoAV
 
             if (Config.EnableRealtimeMonitor)
             {
-                foreach (string folder in HighRiskFolders())
+                foreach (string folder in folders)
                 {
-                    if (!Directory.Exists(folder)) continue;
                     try
                     {
                         var watcher = new FileSystemWatcher(folder, "*.*")
@@ -136,16 +122,18 @@ namespace NanoAV
             {
                 _procWatcher = Wmi.WatchProcessStart(OnProcessStart);
             }
-            catch { }
+            catch (Exception ex)
+            {
+                Logger.Log("Process start watcher unavailable: " + ex.Message);
+            }
 
             if (Config.EnableMemoryScanning)
                 MemoryScanner.Start();
 
             _isRunning = true;
-            Logger.Log("NanoAV COM Server is running");
+            Logger.Log("NanoAV Engine is running (watching " + Watchers.Count + " folders)");
         }
 
-        private static NanoThreatFox _threatFox;
         private static NanoDnsMonitor _dnsMonitor;
         private static NanoCorrelation _correlation;
         private static NanoScoring _scoring;
@@ -153,16 +141,9 @@ namespace NanoAV
 
         private static void InitializeNewModules()
         {
-            if (Config.EnableThreatFox)
-            {
-                _threatFox = new NanoThreatFox();
-                _threatFox.Initialize();
-                Logger.Log("ThreatFox IOC feed initialized");
-            }
-
             if (Config.EnableDnsMonitoring)
             {
-                _dnsMonitor = new NanoDnsMonitor(_threatFox, _correlation);
+                _dnsMonitor = new NanoDnsMonitor(_correlation);
                 _dnsMonitor.Start();
                 Logger.Log("DNS Monitor started");
             }
@@ -182,7 +163,7 @@ namespace NanoAV
             if (Config.EnableThreatIntelFeed)
             {
                 _threatIntelFeed = new NanoThreatIntelFeed();
-                Logger.Log("ThreatIntel Feed Blocking initialized");
+                Logger.Log("ThreatIntel Feed Blocking initialized (Feodo Tracker, checked every 60 s)");
             }
         }
 
@@ -405,23 +386,47 @@ namespace NanoAV
 
             if (_procWatcher != null)
             {
-                _procWatcher.Dispose();
+                try { _procWatcher.Dispose(); } catch { }
                 _procWatcher = null;
             }
 
-            Logger.Log("NanoAV COM Server stopped");
+            Logger.Log("NanoAV Engine stopped");
         }
 
-        private static string[] HighRiskFolders()
+        /// <summary>
+        /// The service runs as SYSTEM, so the per-user folder APIs would point at the SYSTEM profile.
+        /// Enumerate every profile under the Users folder instead.
+        /// </summary>
+        private static List<string> HighRiskFolders()
         {
-            return new[]
+            var result = new List<string>();
+            try
             {
-                Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), "Downloads"),
-                Environment.GetFolderPath(Environment.SpecialFolder.DesktopDirectory),
-                Path.GetTempPath(),
-                Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData),
-                Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Temp")
-            };
+                string usersRoot = Path.Combine(Path.GetPathRoot(Environment.SystemDirectory), "Users");
+                foreach (string profile in Directory.GetDirectories(usersRoot))
+                {
+                    string name = Path.GetFileName(profile);
+                    if (string.Equals(name, "All Users", StringComparison.OrdinalIgnoreCase) ||
+                        string.Equals(name, "Default User", StringComparison.OrdinalIgnoreCase) ||
+                        string.Equals(name, "Default", StringComparison.OrdinalIgnoreCase))
+                        continue;
+
+                    foreach (string sub in new[] { "Downloads", "Desktop", @"AppData\Roaming", @"AppData\Local\Temp" })
+                    {
+                        string folder = Path.Combine(profile, sub);
+                        if (Directory.Exists(folder)) result.Add(folder);
+                    }
+                }
+            }
+            catch (Exception ex)
+            {
+                Logger.Log("Could not enumerate user profiles: " + ex.Message);
+            }
+
+            string winTemp = Path.Combine(Environment.GetEnvironmentVariable("SystemRoot") ?? @"C:\Windows", "Temp");
+            if (Directory.Exists(winTemp)) result.Add(winTemp);
+
+            return result;
         }
 
         private static bool IsAdministrator()
@@ -449,115 +454,36 @@ namespace NanoAV
             catch { }
         }
 
+        /// <summary>
+        /// A process started. Only images in user-writable risky locations are examined, and they go through the
+        /// same hash and reputation checks as any new file. Known malware is quarantined, and quarantine stops the
+        /// process that is running from it. Everything else is left alone.
+        /// (0.0.3 passed every process not owned by Local/Network Service to BlockFileExecution, which kills it.)
+        /// </summary>
         private static void OnProcessStart(string processName, int processId)
         {
             try
             {
-                string ownerSid = Wmi.GetProcessOwnerSid(processId);
-                if (Array.IndexOf(Config.AllowedSIDs, ownerSid) >= 0)
+                if (PidRegistry.GetOwnPidSet().Contains(processId)) return;
+
+                string path = null;
+                try
                 {
-                    if (FileScanner.GetSignatureStatus(processName) == FileScanner.SignatureStatus.Valid)
-                        return;
+                    using (Process p = Process.GetProcessById(processId))
+                        path = p.MainModule.FileName;
                 }
-                ThreatAnalysis.BlockFileExecution(processName, processId, "EXE");
-            }
-            catch { }
-        }
-    }
+                catch { }
+                if (string.IsNullOrEmpty(path)) return;
 
-    /// <summary>
-    /// COM Server Registration/Unregistration helper.
-    /// Call DllRegisterServer() from regsvr32 or install script.
-    /// </summary>
-    [ComVisible(false)]
-    public static class ComServerRegistrar
-    {
-        public static void DllRegisterServer()
-        {
-            try
-            {
-                string dllPath = Process.GetCurrentProcess().MainModule.FileName;
-                Directory.CreateDirectory(Config.BaseDirectory);
-
-                // Register COM
-                RegisterComServer(dllPath);
-                
-                // Register Run key for persistence via rundll32
-                using (var runKey = Microsoft.Win32.Registry.CurrentUser.CreateSubKey(@"Software\Microsoft\Windows\CurrentVersion\Run"))
+                string lower = path.ToLowerInvariant();
+                bool risky = false;
+                foreach (string r in Config.RiskyPaths)
                 {
-                    runKey.SetValue("NanoAV", "rundll32.exe \"" + dllPath + "\",DllMain");
+                    if (lower.Contains(r)) { risky = true; break; }
                 }
+                if (!risky) return;
 
-                Logger.Log("COM Server registered");
-            }
-            catch (Exception ex)
-            {
-                Logger.Log("COM Server registration failed: " + ex.Message);
-                throw;
-            }
-        }
-
-        public static void DllUnregisterServer()
-        {
-            try
-            {
-                UnregisterComServer();
-                UnregisterRunKey();
-                Logger.Log("COM Server unregistered");
-            }
-            catch (Exception ex)
-            {
-                Logger.Log("COM Server unregistration failed: " + ex.Message);
-                throw;
-            }
-        }
-
-        private static void RegisterComServer(string dllPath)
-        {
-            string clsid = "A0B8E5D2-4F3C-4A1B-9C8F-7E6D5A4B3C2D";
-            string progId = "NanoAV.Server";
-
-            using (var clsidKey = Microsoft.Win32.Registry.ClassesRoot.CreateSubKey("CLSID\\" + clsid))
-            {
-                clsidKey.SetValue("", "NanoAV Lite COM Server");
-                clsidKey.SetValue("AppID", clsid);
-
-                using (var inprocKey = clsidKey.CreateSubKey("InprocServer32"))
-                {
-                    inprocKey.SetValue("", dllPath);
-                    inprocKey.SetValue("ThreadingModel", "Apartment");
-                }
-            }
-
-            using (var progIdKey = Microsoft.Win32.Registry.ClassesRoot.CreateSubKey(progId))
-            {
-                progIdKey.SetValue("", "NanoAV Lite COM Server");
-                progIdKey.SetValue("CLSID", clsid);
-                using (var curVerKey = progIdKey.CreateSubKey("CurVer"))
-                {
-                    curVerKey.SetValue("", progId + ".Server");
-                }
-            }
-        }
-
-        private static void UnregisterComServer()
-        {
-            try
-            {
-                Microsoft.Win32.Registry.ClassesRoot.DeleteSubKeyTree("CLSID\\A0B8E5D2-4F3C-4A1B-9C8F-7E6D5A4B3C2D", false);
-                Microsoft.Win32.Registry.ClassesRoot.DeleteSubKeyTree("NanoAV.Server", false);
-            }
-            catch { }
-        }
-
-        private static void UnregisterRunKey()
-        {
-            try
-            {
-                using (var runKey = Microsoft.Win32.Registry.CurrentUser.OpenSubKey(@"Software\Microsoft\Windows\CurrentVersion\Run", true))
-                {
-                    if (runKey != null) runKey.DeleteValue("NanoAV", false);
-                }
+                ThreatAnalysis.Analyze(path);
             }
             catch { }
         }

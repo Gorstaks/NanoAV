@@ -1,148 +1,142 @@
 using System;
 using System.Diagnostics;
-using System.IO;
+using System.Reflection;
+using System.Security.Principal;
+using System.ServiceProcess;
+using System.Text;
+using System.Threading;
+using System.Windows.Forms;
 
 namespace NanoAV
 {
     internal static class Program
     {
+        private const string Title = "NanoAV";
+
         [STAThread]
-        private static void Main(string[] args)
+        private static int Main(string[] args)
         {
-            Console.WriteLine("NanoAV Lite - Installation");
-            Console.WriteLine();
-
-            string dllPath = Path.Combine(Config.BaseDirectory, "NanoAV.dll");
-            
-            // Install if not installed
-            bool installed = false;
-            if (!File.Exists(dllPath) || !File.Exists(Path.Combine(Config.BaseDirectory, ".installed")))
+            bool audit = Has(args, "audit");
+            bool quiet = Has(args, "quiet");
+            bool hosted = Has(args, "hosted");
+            string cmd = "install";
+            foreach (string a in args)
             {
-                if (!IsAdministrator())
-                {
-                    RelaunchAsAdmin();
-                    return;
-                }
-
-                if (!Install())
-                {
-                    Console.WriteLine("Installation failed.");
-                    return;
-                }
-                installed = true;
+                string s = a.Trim('-', '/').ToLowerInvariant();
+                if (s == "audit" || s == "quiet" || s == "hosted") continue;
+                cmd = s;
+                break;
             }
 
-            // Always start the COM server monitoring
-            NanoAVComServer.Start();
-            
-            if (installed)
-            {
-                Console.WriteLine("NanoAV Lite installed and COM Server started.");
-            }
-            else
-            {
-                Console.WriteLine("NanoAV Lite already installed. COM Server started.");
-            }
-        }
-
-        private static bool Install()
-        {
             try
             {
-                string exePath = Process.GetCurrentProcess().MainModule.FileName;
-                string dllPath = Path.Combine(Config.BaseDirectory, "NanoAV.dll");
+                switch (cmd)
+                {
+                    case "install":
+                        if (!IsAdmin()) return Elevate(args);
+                        if (hosted)
+                        {
+                            // Sentinel runs the engine as its child ("host"); no NanoAV service of its own.
+                            Installer.InstallHosted();
+                            return 0;
+                        }
+                        Installer.Install(audit);
+                        Say(quiet, audit
+                            ? "NanoAV is installed and running in audit mode.\n\nIt logs what it would do and takes no action. Read the log for a few days, then run NanoAV.exe again without --audit.\n\nLog: " + Config.LogFile
+                            : "NanoAV is installed and running.\n\nIt starts with Windows. Nothing else to do.\n\nLog: " + Config.LogFile,
+                            MessageBoxIcon.Information);
+                        return 0;
 
-                Directory.CreateDirectory(Config.BaseDirectory);
-                File.Copy(exePath, dllPath, overwrite: true);
+                    case "uninstall":
+                        if (!IsAdmin()) return Elevate(args);
+                        Installer.Uninstall();
+                        Say(quiet, "NanoAV removed. The log, quarantine and backup folders in " + Config.BaseDirectory + " were kept.", MessageBoxIcon.Information);
+                        return 0;
 
-                Logger.Log("=== NanoAV Lite Installation ===");
-                Logger.Log("Installing DLL: " + dllPath);
+                    case "service":
+                        Config.Audit = audit;
+                        ServiceBase.Run(new NanoService());
+                        return 0;
 
-                File.WriteAllText(Path.Combine(Config.BaseDirectory, ".installed"), 
-                    "NanoAV Lite installed on " + DateTime.Now.ToString("o"));
+                    case "host":
+                        // Run inside Sentinel until it sets the stop event (--stop-event <name>, default Global\Sentinel.Stop).
+                        Config.Audit = audit;
+                        using (EventWaitHandle stop = SentinelStopEvent(args))
+                        {
+                            Thread t = new Thread(delegate ()
+                            {
+                                try { Engine.Start(); }
+                                catch (Exception ex) { Logger.Log("Fatal: engine failed to start: " + ex); }
+                            });
+                            t.IsBackground = true;
+                            t.Name = "NanoAV.Engine";
+                            t.Start();
+                            stop.WaitOne();
+                        }
+                        try { Engine.Stop(); } catch (Exception ex) { Logger.Log("Stop error: " + ex.Message); }
+                        return 0;
 
-                // Register COM server using regasm
-                RegisterWithRegasm(dllPath);
-                
-                Logger.Log("Installation completed successfully");
-                return true;
+                    case "log":
+                        Viewer.Show(Config.LogFile);
+                        return 0;
+
+                    default:
+                        Say(quiet,
+                            "NanoAV\n\n" +
+                            "(no arguments)       install and start (asks for administrator once)\n" +
+                            "install --audit     install, log only (nothing is killed, quarantined or blocked)\n" +
+                            "uninstall           remove\n" +
+                            "log                 view the log\n" +
+                            "--quiet             no message boxes; result is the exit code",
+                            MessageBoxIcon.Information);
+                        return 2;
+                }
             }
             catch (Exception ex)
             {
-                Logger.Log("Installation failed: " + ex.Message);
-                return false;
+                Logger.Log("Fatal: " + ex);
+                if (cmd != "service") Say(quiet, "Error: " + ex.Message + "\n\nSee " + Config.LogFile, MessageBoxIcon.Error);
+                return 1;
             }
         }
 
-        private static void RegisterWithRegasm(string dllPath)
+        /// <summary>Manual-reset event Sentinel sets to stop this module: --stop-event &lt;name&gt;, default Global\Sentinel.Stop.</summary>
+        private static EventWaitHandle SentinelStopEvent(string[] args)
         {
-            try
-            {
-                // Find regasm - try 64-bit first, then 32-bit
-                string regasmPath = @"C:\Windows\Microsoft.NET\Framework64\v4.0.30319\regasm.exe";
-                if (!File.Exists(regasmPath))
-                {
-                    regasmPath = @"C:\Windows\Microsoft.NET\Framework\v4.0.30319\regasm.exe";
-                }
-
-                if (!File.Exists(regasmPath))
-                {
-                    Logger.Log("regasm.exe not found. Cannot register COM server properly.");
-                    return;
-                }
-
-                // Register the COM server with /codebase flag
-                ProcessHelper.Run(regasmPath, "\"" + dllPath + "\" /codebase /silent");
-                
-                // Register Run key to run the EXE (which installs and starts COM server)
-                string exePath = Process.GetCurrentProcess().MainModule.FileName;
-                using (var runKey = Microsoft.Win32.Registry.CurrentUser.CreateSubKey(@"Software\Microsoft\Windows\CurrentVersion\Run"))
-                {
-                    runKey.SetValue("NanoAV", "\"" + exePath + "\"");
-                }
-
-                Logger.Log("COM Server registered via regasm. Run key entry created for EXE.");
-            }
-            catch (Exception ex)
-            {
-                Logger.Log("regasm registration failed: " + ex.Message);
-            }
+            string name = @"Global\Sentinel.Stop";
+            int i = Array.FindIndex(args, delegate (string a) { return a.Trim('-', '/').ToLowerInvariant() == "stop-event"; });
+            if (i >= 0 && i + 1 < args.Length) name = args[i + 1];
+            bool created;
+            return new EventWaitHandle(false, EventResetMode.ManualReset, name, out created);
         }
 
-        private static bool IsAdministrator()
+        private static bool Has(string[] args, string name)
         {
-            try
-            {
-                var identity = System.Security.Principal.WindowsIdentity.GetCurrent();
-                var principal = new System.Security.Principal.WindowsPrincipal(identity);
-                return principal.IsInRole(System.Security.Principal.WindowsBuiltInRole.Administrator);
-            }
-            catch { return false; }
+            return Array.Exists(args, delegate (string a) { return a.Trim('-', '/').ToLowerInvariant() == name; });
         }
 
-        private static void RelaunchAsAdmin()
+        private static void Say(bool quiet, string text, MessageBoxIcon icon)
         {
-            try
-            {
-                var startInfo = new ProcessStartInfo
-                {
-                    UseShellExecute = true,
-                    WorkingDirectory = Environment.CurrentDirectory,
-                    FileName = Process.GetCurrentProcess().MainModule.FileName,
-                    Verb = "runas",
-                    Arguments = ""
-                };
-                Process.Start(startInfo);
-                Environment.Exit(0);
-            }
-            catch (Exception ex)
-            {
-                Logger.Log("Failed to elevate: " + ex.Message);
-                Console.WriteLine("Administrator rights required.");
-                Console.WriteLine("Press any key to exit...");
-                Console.ReadKey();
-                Environment.Exit(1);
-            }
+            if (!quiet) MessageBox.Show(text, Title, MessageBoxButtons.OK, icon);
+        }
+
+        private static bool IsAdmin()
+        {
+            using (WindowsIdentity id = WindowsIdentity.GetCurrent())
+                return new WindowsPrincipal(id).IsInRole(WindowsBuiltInRole.Administrator);
+        }
+
+        /// <summary>Relaunch elevated: this is the single UAC prompt.</summary>
+        private static int Elevate(string[] args)
+        {
+            ProcessStartInfo psi = new ProcessStartInfo(Assembly.GetExecutingAssembly().Location);
+            psi.UseShellExecute = true;
+            psi.Verb = "runas";
+            StringBuilder sb = new StringBuilder();
+            foreach (string a in args) sb.Append('"').Append(a).Append("\" ");
+            psi.Arguments = sb.ToString();
+            try { Process.Start(psi); return 0; }
+            catch { return 5; } // UAC declined
         }
     }
 }

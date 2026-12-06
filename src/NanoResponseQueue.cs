@@ -115,7 +115,11 @@ namespace NanoAV
                         Alerts.Send("CRITICAL", "Memory anomaly detected", 
                             string.Format("{0} (PID: {1}) - Score: {2}", process.ProcessName, pid, details));
                         
-                        if (threat.Severity == "Critical")
+                        if (threat.Severity == "Critical" && Config.Audit)
+                        {
+                            Logger.Log(string.Format("AUDIT: would terminate process with critical memory anomalies (PID: {0})", pid));
+                        }
+                        else if (threat.Severity == "Critical")
                         {
                             process.Kill();
                             Logger.Log(string.Format("Terminated process with critical memory anomalies (PID: {0})", pid));

@@ -138,6 +138,12 @@ namespace NanoAV
 
         public static void StopProcessesUsingFile(string filePath)
         {
+            if (Config.Audit)
+            {
+                Logger.Log("AUDIT: would stop processes using " + filePath);
+                return;
+            }
+
             string fileName = Path.GetFileName(filePath);
             try
             {
@@ -198,6 +204,13 @@ namespace NanoAV
             if (!File.Exists(filePath))
             {
                 Logger.Log("Cannot quarantine - file not found: " + filePath);
+                return;
+            }
+
+            if (Config.Audit)
+            {
+                Logger.Log("AUDIT: would quarantine [" + reason + "]: " + filePath);
+                Alerts.Send("HIGH", "AUDIT: would quarantine: " + reason, filePath);
                 return;
             }
 

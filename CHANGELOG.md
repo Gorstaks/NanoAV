@@ -5,6 +5,32 @@ All notable changes to NanoAV Lite will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.0.4] - 2026-12-06
+
+Same design and switches as ScriptKiddieShield and PasswordRotator.
+
+### Changed
+
+- NanoAV is now a single `NanoAV.exe` that installs an auto-start SYSTEM service through the service control manager API. The DLL, COM server, `regasm`, Run-key persistence and the unused `schtasks` autostart are gone.
+- Switches: none (install), `install --audit`, `uninstall`, `log`, `--quiet`.
+- Built with `build.bat` (`csc`, `/target:winexe`, `asInvoker` manifest). `build-nanoav.ps1` is removed.
+- The engine watches every user profile, not only the profile of the account that started it.
+- The logger writes to the log file only (no console).
+- Process-start handling: only images in risky user-writable locations are checked, through the normal file analysis. 0.0.3 passed every process not owned by Local/Network Service to `BlockFileExecution`, which kills it.
+
+### Added
+
+- Audit mode: all kill, quarantine, delete and firewall actions log `AUDIT: would ...` instead.
+- Built-in log viewer (`log`).
+- Install over 0.0.3 removes its leftovers.
+
+### Fixed
+
+- ThreatFox and MalwareBazaar removed. Both abuse.ch APIs now require an Auth-Key, so every request failed ("ThreatFox refresh failed: One or more errors occurred" every 15 seconds). The ThreatFox parser was also an empty placeholder, and its domain check was never called.
+- The ThreatIntel IP blocker never loaded a feed, so it never blocked anything. It now downloads the keyless abuse.ch Feodo Tracker botnet C2 IP blocklist every 6 hours (retry after 30 minutes on failure) and caches it in `ProgramData\NanoAV\feodo-ipblocklist.txt`.
+- The process exited right after "COM Server is running" because nothing kept it alive.
+- Installation was logged as successful when `regasm` was blocked by group policy and no persistence had been created.
+
 ## [0.0.3] - 2026-10-28
 
 ### Added

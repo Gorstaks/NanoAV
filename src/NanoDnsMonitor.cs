@@ -18,7 +18,6 @@ namespace NanoAV
         private readonly HashSet<string> _trustedDomains;
         private readonly HashSet<string> _localHostNames;
         
-        private readonly NanoThreatFox _threatFox;
         private readonly NanoCorrelation _correlation;
         
         private const int RapidQueryThreshold = 50;
@@ -29,10 +28,9 @@ namespace NanoAV
         private CancellationTokenSource _cts;
         private bool _isRunning = false;
         
-        public NanoDnsMonitor(NanoThreatFox threatFox, NanoCorrelation correlation)
+        public NanoDnsMonitor(NanoCorrelation correlation)
         {
             _domainStats = new ConcurrentDictionary<string, DomainStats>(StringComparer.OrdinalIgnoreCase);
-            _threatFox = threatFox;
             _correlation = correlation;
             
             _trustedDomains = BuildTrustedDomains();
@@ -86,34 +84,6 @@ namespace NanoAV
             string baseDomain = GetBaseDomain(domain);
             
             if (_trustedDomains.Contains(baseDomain)) return;
-            
-            // Check ThreatFox
-            if (_threatFox != null && _threatFox.IsMaliciousDomain(domain))
-            {
-                ThreatIoc ioc = _threatFox.GetDomainIoc(domain);
-                string reason = "matched ThreatFox IOC";
-                if (ioc != null)
-                {
-                    reason = "matched ThreatFox IOC (malware: " + (ioc.Malware ?? "unknown") + ", confidence: " + ioc.Confidence + ")";
-                }
-                
-                Logger.Log("DNS THREATFOX MATCH: " + domain + " (PID " + pid + ") - " + reason);
-                
-                if (_correlation != null)
-                {
-                    _correlation.RegisterSignal(new DetectionSignal
-                    {
-                        ProcessId = pid,
-                        ProcessName = GetProcessName(pid),
-                        SignalType = SignalType.NetworkC2,
-                        RuleName = "DNS: ThreatFox Known-Malicious Domain",
-                        Confidence = (double)Math.Min(1.0, ioc.Confidence / 100.0),
-                        Tier = DetectionTier.Tier1,
-                        Evidence = "DNS query for '" + domain + "' matched ThreatFox IOC",
-                        Reasoning = "The queried domain is listed in the ThreatFox threat intelligence database"
-                    });
-                }
-            }
             
             // Update stats
             DomainStats stats;
@@ -192,12 +162,6 @@ namespace NanoAV
             {
                 try
                 {
-                    // Check for ThreatFox refresh
-                    if (_threatFox != null)
-                    {
-                        _threatFox.CheckAndRefresh();
-                    }
-                    
                     Thread.Sleep(PollIntervalSeconds * 1000);
                 }
                 catch (OperationCanceledException)

@@ -35,6 +35,11 @@ namespace NanoAV
             {
                 if (!isSafe && File.Exists(filePath))
                 {
+                    if (Config.Audit)
+                    {
+                        Logger.Log("AUDIT: known bad file re-detected, would delete: " + filePath);
+                        return;
+                    }
                     Logger.Log("Known bad file re-detected - HARD DELETING: " + filePath +
                         " (hash: " + fileHash + ")");
                     try
@@ -67,13 +72,6 @@ namespace NanoAV
                 return;
             }
 
-            if (ThreatIntel.MalwareBazaarHash(fileHash))
-            {
-                Database.SNanoAVe(fileHash, false);
-                FileScanner.MoveToQuarantine(filePath, "MalwareBazaar malware match");
-                return;
-            }
-
             if (FileScanner.IsSuspiciousUnsignedDll(filePath))
             {
                 Database.SNanoAVe(fileHash, false);
@@ -100,6 +98,12 @@ namespace NanoAV
             if (WhitelistManager.IsWhitelistedHash(filePath))
             {
                 Logger.Log(string.Format("WHITELISTED - Not blocking: {0}", filePath));
+                return;
+            }
+
+            if (Config.Audit)
+            {
+                Logger.Log("AUDIT: would block " + type + " | " + filePath + " | PID " + processId);
                 return;
             }
 

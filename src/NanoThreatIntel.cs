@@ -5,10 +5,9 @@ using System.Text;
 
 namespace NanoAV
 {
-    // Threat-intel feeds: CIRCL hashlookup, Team Cymru MHR, MalwareBazaar, and
-    // the hash-list download. Uses HttpWebRequest (no external dependencies) so
-    // the exe stays small. Mirrors Test-CirclHashLookup / Test-CymruMalwareHash
-    // / Test-MalwareBazaarHash / Update-ThreatIntelligence.
+    // Threat-intel lookups that need no account or API key: CIRCL hashlookup,
+    // Team Cymru MHR, and the hash-list download. Uses HttpWebRequest (no
+    // external dependencies) so the exe stays small.
     internal static class ThreatIntel
     {
         static ThreatIntel()
@@ -74,40 +73,6 @@ namespace NanoAV
                 if (detections >= Config.CymruDetectionThreshold)
                 {
                     Logger.Log("CYMRU malware match: " + sha256 + " (detections: " + detections + ")");
-                    return true;
-                }
-            }
-            catch { }
-            return false;
-        }
-
-        public static bool MalwareBazaarHash(string sha256)
-        {
-            if (string.IsNullOrEmpty(sha256)) return false;
-            try
-            {
-                var sb = new StringBuilder();
-                sb.Append("query=get_info&hash=").Append(Uri.EscapeDataString(sha256));
-                if (!string.IsNullOrEmpty(Config.MalwareBazaarApiKey))
-                    sb.Append("&api_key=").Append(Uri.EscapeDataString(Config.MalwareBazaarApiKey));
-
-                var req = (HttpWebRequest)WebRequest.Create(Config.MalwareBazaarApiUrl);
-                req.Method = "POST";
-                req.ContentType = "application/x-www-form-urlencoded";
-                req.Timeout = 10000;
-                byte[] body = Encoding.UTF8.GetBytes(sb.ToString());
-                req.ContentLength = body.Length;
-                using (var s = req.GetRequestStream()) s.Write(body, 0, body.Length);
-
-                string response;
-                using (var resp = (HttpWebResponse)req.GetResponse())
-                using (var sr = new StreamReader(resp.GetResponseStream()))
-                    response = sr.ReadToEnd();
-
-                if (response.IndexOf("\"query_status\": \"ok\"", StringComparison.OrdinalIgnoreCase) >= 0 ||
-                    response.IndexOf("\"query_status\":\"ok\"", StringComparison.OrdinalIgnoreCase) >= 0)
-                {
-                    Logger.Log("MalwareBazaar match: " + sha256);
                     return true;
                 }
             }
