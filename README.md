@@ -71,7 +71,7 @@ This software is intended for educational and research purposes only. It is not 
 
 ## Release and build dependencies
 
-- **Dependencies:** Windows PowerShell and the .NET Framework 4.8 compiler (`csc.exe`). The source has no NuGet dependencies; `build-nanoav.ps1` is the release workflow's build entry point.
+- **Dependencies:** Windows PowerShell and the .NET Framework 4.8 compiler (`csc.exe`). The source has no NuGet dependencies.
 - **Version:** update the assembly version in `src\NanoAssemblyInfo.cs`.
-- **Build:** run `./build-nanoav.ps1` from the repository root; the release workflow expects `bin\NanoAV.exe`.
+- **Build:** run `./build-nanoav.ps1` from the repository root; it creates `bin\NanoAV.exe`.
 - **Publish manually:** authenticate `gh` with `gh auth login`, then run `gh release create v<VERSION> bin\NanoAV.exe --title "NanoAV <VERSION>" --generate-notes`; alternatively create the tag/release in GitHub and upload the executable. Pushing code does not build or publish a release.
