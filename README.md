@@ -1,4 +1,4 @@
-﻿# NanoAV
+# NanoAV
 
 One exe. Run it, accept the UAC prompt once, and forget it. NanoAV installs itself as an auto-start Windows service running as SYSTEM and watches files, processes, memory and network connections for malware, C2 beacons and reverse shells.
 
@@ -73,5 +73,9 @@ This software is intended for educational and research purposes only. It is not 
 
 - **Dependencies:** Windows PowerShell and the .NET Framework 4.8 compiler (`csc.exe`). The source has no NuGet dependencies.
 - **Version:** update the assembly version in `src\NanoAssemblyInfo.cs`.
-- **Build:** run `./build-nanoav.ps1` from the repository root; it creates `bin\NanoAV.exe`.
+- **Build:** run `build.bat` from the repository root; it creates `bin\NanoAV.exe`.
 - **Publish manually:** authenticate `gh` with `gh auth login`, then run `gh release create v<VERSION> bin\NanoAV.exe --title "NanoAV <VERSION>" --generate-notes`; alternatively create the tag/release in GitHub and upload the executable. Pushing code does not build or publish a release.
+
+## Code signing policy
+
+Original project code is available under the [MIT license](LICENSE). Third-party components and artwork retain their own terms. See the [Code signing policy](SIGNING.md) for the proposed signing process, privacy information and removal instructions. No application has been submitted by this workflow. Existing downloads have not been signed through this workflow.

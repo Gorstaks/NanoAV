@@ -1,0 +1,101 @@
+name: SignPath preparation
+on:
+  push:
+    branches: [main]
+    paths:
+      - '.github/signpath/**'
+      - '.github/workflows/signpath.yml'
+  workflow_dispatch:
+    inputs:
+      submit:
+        description: Request signing after Foundation approval
+        type: boolean
+        default: false
+permissions:
+  contents: read
+  actions: read
+jobs:
+  build:
+    if: github.repository == 'Gorstaks/NanoAV' && github.ref == 'refs/heads/main'
+    runs-on: windows-latest
+    timeout-minutes: 45
+    outputs:
+      artifact: ${{ steps.upload.outputs.artifact-id }}
+      version: ${{ steps.check.outputs.version }}
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+      - name: Build from this checkout
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          if (Test-Path 'bin/NanoAV.exe') { throw 'Prebuilt input rejected' }
+          ./build.bat
+          if ($LASTEXITCODE) { throw 'Build failed' }
+      - name: Validate release metadata and artifact policy
+        id: check
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          if (!(Test-Path LICENSE)) { throw 'Missing license' }
+          $exe = Get-Item -LiteralPath 'bin/NanoAV.exe'
+          $info = $exe.VersionInfo
+          $version = $info.ProductVersion
+          if ($info.ProductName -cne 'NanoAV' -or $version -cne '0.0.4.0') {
+            throw "Unexpected metadata $($info.ProductName) $version. Review product and version before signing."
+          }
+          if ((Get-AuthenticodeSignature $exe.FullName).Status -ne 'NotSigned') { throw 'Expected an unsigned input' }
+          [xml]$xml = Get-Content .github/signpath/artifact.xml -Raw
+          $pe = $xml.'artifact-configuration'.'zip-file'.'pe-file'
+          if ($pe.path -cne $exe.Name -or $pe.'product-name' -cne $info.ProductName -or $pe.'product-version' -cne $version) { throw 'Artifact configuration mismatch' }
+          "version=$version" >> $env:GITHUB_OUTPUT
+          Get-FileHash $exe.FullName
+      - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
+        id: upload
+        with:
+          name: unsigned-NanoAV
+          path: 'bin/NanoAV.exe'
+          if-no-files-found: error
+          retention-days: 7
+  sign:
+    needs: build
+    if: github.event_name == 'workflow_dispatch' && inputs.submit && github.ref == 'refs/heads/main' && vars.SIGNPATH_APPROVED == 'true'
+    environment: signpath-production
+    runs-on: windows-latest
+    timeout-minutes: 75
+    steps:
+      - name: Check protected settings
+        shell: pwsh
+        env:
+          TOKEN: ${{ secrets.SIGNPATH_API_TOKEN }}
+          ORG: ${{ vars.SIGNPATH_ORGANIZATION_ID }}
+          PROJECT: ${{ vars.SIGNPATH_PROJECT_SLUG }}
+          POLICY: ${{ vars.SIGNPATH_SIGNING_POLICY_SLUG }}
+          CONFIG: ${{ vars.SIGNPATH_ARTIFACT_CONFIGURATION_SLUG }}
+        run: |
+          if (!$env:TOKEN -or !$env:ORG -or !$env:PROJECT -or !$env:POLICY -or !$env:CONFIG) { throw 'Incomplete SignPath settings' }
+      - uses: SignPath/github-action-submit-signing-request@c92b958760219087e01f8d67a1669ed57afe2627 # v2
+        with:
+          api-token: ${{ secrets.SIGNPATH_API_TOKEN }}
+          organization-id: ${{ vars.SIGNPATH_ORGANIZATION_ID }}
+          project-slug: ${{ vars.SIGNPATH_PROJECT_SLUG }}
+          signing-policy-slug: ${{ vars.SIGNPATH_SIGNING_POLICY_SLUG }}
+          artifact-configuration-slug: ${{ vars.SIGNPATH_ARTIFACT_CONFIGURATION_SLUG }}
+          github-artifact-id: ${{ needs.build.outputs.artifact }}
+          wait-for-completion: true
+          wait-for-completion-timeout-in-seconds: 3600
+          output-artifact-directory: signed
+      - name: Verify signed output without executing it
+        shell: pwsh
+        run: |
+          $exe = Get-Item -LiteralPath 'signed/NanoAV.exe'
+          $sig = Get-AuthenticodeSignature $exe.FullName
+          if ($sig.Status -ne 'Valid' -or !$sig.TimeStamperCertificate -or $sig.SignerCertificate.Subject -notmatch 'SignPath Foundation') { throw 'Unexpected signature or timestamp' }
+          if ($exe.VersionInfo.ProductName -cne 'NanoAV' -or $exe.VersionInfo.ProductVersion -cne '${{ needs.build.outputs.version }}') { throw 'Unexpected signed metadata' }
+          Get-FileHash $exe.FullName
+      - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
+        with:
+          name: signed-NanoAV
+          path: 'signed/NanoAV.exe'
+          if-no-files-found: error

@@ -48,7 +48,7 @@ jobs:
 
       - name: Build
         shell: powershell
-        run: ./build-nanoav.ps1
+        run: ./build.bat
       - name: Publish release
         if: steps.exists.outputs.publish == 'true'
         shell: pwsh
