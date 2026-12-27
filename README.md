@@ -1,8 +1,10 @@
 # NanoAV
 
-One exe. Run it, accept the UAC prompt once, and forget it. NanoAV installs itself as an auto-start Windows service running as SYSTEM and watches files, processes, memory and network connections for malware, C2 beacons and reverse shells.
+NanoAV watches Windows files, processes, memory and network activity for signs of malware. **Double-clicking the executable installs an automatic service with SYSTEM privileges.** It keeps running after the installer closes.
 
-C# 5, .NET Framework 4.8, x64, built with `csc.exe`. No DLL, no COM, no `regasm`, no `schtasks`, no `sc.exe`. The installer talks to the service control manager directly.
+False alarms can affect legitimate files or interrupt programs. Review the [response behavior](#what-it-does), [online lookups](#online-sources) and [limits](#limits) before trying it on a spare PC. Keep an independent backup and your existing protection.
+
+See [Use](#use) for service and uninstall commands. The project targets 64-bit Windows with .NET Framework 4.8.
 
 ## Build
 
@@ -74,7 +76,7 @@ This software is intended for educational and research purposes only. It is not 
 - **Dependencies:** Windows PowerShell and the .NET Framework 4.8 compiler (`csc.exe`). The source has no NuGet dependencies.
 - **Version:** update the assembly version in `src\NanoAssemblyInfo.cs`.
 - **Build:** run `build.bat` from the repository root; it creates `bin\NanoAV.exe`.
-- **Publish manually:** authenticate `gh` with `gh auth login`, then run `gh release create v<VERSION> bin\NanoAV.exe --title "NanoAV <VERSION>" --generate-notes`; alternatively create the tag/release in GitHub and upload the executable. Pushing code does not build or publish a release.
+- **Publish manually:** authenticate `gh` with `gh auth login`, then run `gh release create v<VERSION> bin\NanoAV.exe --title "NanoAV <VERSION>" --generate-notes`; alternatively create the tag/release in GitHub and upload the executable. Check workflow triggers before publishing manually.
 
 ## Code signing policy
 
