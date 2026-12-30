@@ -67,7 +67,7 @@ namespace NanoAV
             try { if (File.Exists(Config.OwnPidFile)) File.Delete(Config.OwnPidFile); } catch { }
             PidRegistry.RegisterSelf();
 
-            Logger.Log("=== NanoAV Engine Started (v0.0.4) ===");
+            Logger.Log("=== NanoAV Engine Started (v0.0.5) ===");
             Logger.Log("Admin: " + isAdmin);
             if (Config.Audit)
                 Logger.Log("AUDIT MODE: detections are logged only. Nothing is killed, quarantined, deleted or blocked.");

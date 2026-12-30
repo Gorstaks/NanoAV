@@ -53,7 +53,6 @@ namespace NanoAV
 
             try
             {
-                ServicePointManager.SecurityProtocol |= SecurityProtocolType.Tls12;
                 string text;
                 using (HttpClient client = new HttpClient())
                 {

@@ -10,17 +10,6 @@ namespace NanoAV
     // external dependencies) so the exe stays small.
     internal static class ThreatIntel
     {
-        static ThreatIntel()
-        {
-            // The old endpoints may negotiate TLS 1.2 only.
-            try
-            {
-                ServicePointManager.SecurityProtocol =
-                    SecurityProtocolType.Tls12 | SecurityProtocolType.Tls11 | SecurityProtocolType.Tls;
-            }
-            catch { }
-        }
-
         private static string HttpGet(string url, int timeoutSec)
         {
             var req = (HttpWebRequest)WebRequest.Create(url);
